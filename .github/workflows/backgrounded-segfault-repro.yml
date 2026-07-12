@@ -60,7 +60,7 @@ jobs:
       - name: Create unprivileged repro user
         run: |
           useradd -m -s /bin/bash repro
-          chown -R repro:repro /__w
+          chmod -R a+rX "$GITHUB_WORKSPACE"
 
       - name: Run deterministic repro (backgrounded launch)
         run: |
