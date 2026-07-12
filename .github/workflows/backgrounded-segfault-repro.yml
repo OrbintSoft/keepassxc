@@ -38,6 +38,15 @@ jobs:
       options: --cap-add=SYS_PTRACE
     timeout-minutes: 15
     steps:
+      # actions/checkout falls back to a REST-API tarball download when git
+      # isn't present, which (in this minimal container) leaves the checkout
+      # under a GUID-named subdirectory instead of $GITHUB_WORKSPACE itself.
+      # Install git first so checkout can do a real clone.
+      - name: Install git
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates
+
       - name: Checkout
         uses: actions/checkout@v4
 
