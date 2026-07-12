@@ -1,0 +1,84 @@
+name: Backgrounded launch segfault repro (Debian trixie)
+
+# Deterministically reproduces the segfault described in
+# BACKGROUNDED-SEGFAULT-REPORT.md (see also
+# https://github.com/keepassxreboot/keepassxc/issues/9799): keepassxc-full
+# 2.7.10+dfsg1-1 on Debian trixie segfaults right after a database is
+# unlocked when launched as a backgrounded/detached job.
+#
+# This is a diagnostic workflow, not a regression gate: it installs the
+# Debian *package* (not this checkout's source), runs the repro, and uploads
+# a full core dump + symbolized backtrace as artifacts. It intentionally
+# fails (red X) when the crash does NOT reproduce, since that is itself the
+# interesting signal (e.g. Debian shipping a fixed keepassxc-full build).
+on:
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - '.github/workflows/backgrounded-segfault-repro.yml'
+      - '.github/scripts/backgrounded-segfault-repro.sh'
+      - 'BACKGROUNDED-SEGFAULT-REPORT.md'
+  push:
+    branches:
+      - report/backgrounded-headless-segfault
+    paths:
+      - '.github/workflows/backgrounded-segfault-repro.yml'
+      - '.github/scripts/backgrounded-segfault-repro.sh'
+      - 'BACKGROUNDED-SEGFAULT-REPORT.md'
+
+permissions:
+  contents: read
+
+jobs:
+  repro:
+    name: Reproduce on Debian trixie (keepassxc-full 2.7.10)
+    runs-on: ubuntu-latest
+    container:
+      image: debian:trixie
+      options: --cap-add=SYS_PTRACE
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install keepassxc-full, gdb and repro tooling
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            keepassxc-full \
+            gdb \
+            dbus-x11 \
+            xvfb \
+            procps \
+            binutils \
+            file \
+            strace \
+            python3 \
+            ca-certificates
+          dpkg -l keepassxc-full | tail -n1
+
+      - name: Create unprivileged repro user
+        run: |
+          useradd -m -s /bin/bash repro
+          chown -R repro:repro /__w
+
+      - name: Run deterministic repro (backgrounded launch)
+        run: |
+          mkdir -p /home/repro/artifacts
+          chown -R repro:repro /home/repro/artifacts
+          set +e
+          su - repro -c "ARTIFACT_DIR=/home/repro/artifacts bash $GITHUB_WORKSPACE/.github/scripts/backgrounded-segfault-repro.sh"
+          REPRO_EXIT=$?
+          set -e
+          mkdir -p artifacts
+          cp -r /home/repro/artifacts/. artifacts/
+          exit "$REPRO_EXIT"
+
+      - name: Upload crash artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backgrounded-segfault-debian-trixie
+          path: artifacts/
+          retention-days: 30
+          if-no-files-found: error
