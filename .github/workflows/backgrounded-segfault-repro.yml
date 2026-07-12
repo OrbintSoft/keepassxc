@@ -58,16 +58,15 @@ jobs:
           dpkg -l keepassxc-full | tail -n1
 
       - name: Create unprivileged repro user
-        run: |
-          useradd -m -s /bin/bash repro
-          chmod -R a+rX "$GITHUB_WORKSPACE"
+        run: useradd -m -s /bin/bash repro
 
       - name: Run deterministic repro (backgrounded launch)
         run: |
+          cp "$GITHUB_WORKSPACE/.github/scripts/backgrounded-segfault-repro.sh" /home/repro/repro.sh
           mkdir -p /home/repro/artifacts
-          chown -R repro:repro /home/repro/artifacts
+          chown -R repro:repro /home/repro/repro.sh /home/repro/artifacts
           set +e
-          su - repro -c "ARTIFACT_DIR=/home/repro/artifacts bash $GITHUB_WORKSPACE/.github/scripts/backgrounded-segfault-repro.sh"
+          su - repro -c "ARTIFACT_DIR=/home/repro/artifacts bash /home/repro/repro.sh"
           REPRO_EXIT=$?
           set -e
           mkdir -p artifacts
