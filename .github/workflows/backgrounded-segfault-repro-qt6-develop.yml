@@ -1,0 +1,90 @@
+name: Backgrounded launch segfault repro (Qt6, develop, Debian trixie)
+
+# Companion to backgrounded-segfault-repro.yml, which reproduces a segfault
+# using the prebuilt Debian trixie `keepassxc-full` package (Qt5). This
+# workflow instead builds KeePassXC from this branch's own source (which is
+# the `develop` branch, using Qt6) and runs the same reproduction against
+# that build, to check whether the crash is specific to the Debian
+# trixie / Qt5 package or also present in a from-source Qt6 build.
+#
+# See https://github.com/keepassxreboot/keepassxc/issues/13521 for context.
+on:
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - '.github/workflows/backgrounded-segfault-repro-qt6-develop.yml'
+      - '.github/scripts/backgrounded-segfault-repro-qt6-develop.sh'
+  push:
+    branches:
+      - report/backgrounded-segfault-qt6-develop
+    paths:
+      - '.github/workflows/backgrounded-segfault-repro-qt6-develop.yml'
+      - '.github/scripts/backgrounded-segfault-repro-qt6-develop.sh'
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-repro:
+    name: Build develop (Qt6) and reproduce on Debian trixie
+    runs-on: ubuntu-latest
+    container:
+      image: debian:trixie
+      options: --cap-add=SYS_PTRACE
+    timeout-minutes: 40
+    steps:
+      - name: Install git
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git ca-certificates
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build and repro dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build \
+            qt6-base-dev qt6-base-dev-tools qt6-base-private-dev \
+            qt6-svg-dev qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools \
+            libargon2-dev libminizip-dev libbotan-2-dev libqrencode-dev \
+            zlib1g-dev asciidoctor libreadline-dev libpcsclite-dev \
+            libusb-1.0-0-dev libxi-dev libxtst-dev libx11-dev libkeyutils-dev \
+            gdb dbus-x11 xvfb x11-utils procps binutils file
+
+      - name: Configure
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DWITH_TESTS=OFF -DWITH_GUI_TESTS=OFF \
+            -DKPXC_FEATURE_UPDATES=OFF -DKPXC_FEATURE_NETWORK=OFF
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Create unprivileged repro user
+        run: useradd -m -s /bin/bash repro
+
+      - name: Run reproduction against the Qt6 build
+        run: |
+          cp "$GITHUB_WORKSPACE/.github/scripts/backgrounded-segfault-repro-qt6-develop.sh" /home/repro/repro.sh
+          mkdir -p /home/repro/artifacts
+          chown -R repro:repro /home/repro/repro.sh /home/repro/artifacts
+          chmod -R a+rX "$GITHUB_WORKSPACE/build/src"
+          set +e
+          su - repro -c "PATH=$GITHUB_WORKSPACE/build/src:$GITHUB_WORKSPACE/build/src/cli:\$PATH ARTIFACT_DIR=/home/repro/artifacts bash /home/repro/repro.sh"
+          REPRO_EXIT=$?
+          set -e
+          mkdir -p artifacts
+          cp -r /home/repro/artifacts/. artifacts/
+          exit "$REPRO_EXIT"
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backgrounded-segfault-qt6-develop-debian-trixie
+          path: artifacts/
+          retention-days: 30
+          if-no-files-found: error
